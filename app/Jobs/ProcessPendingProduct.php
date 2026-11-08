@@ -29,6 +29,11 @@ class ProcessPendingProduct implements ShouldQueue
 
     public function handle(): void
     {
+        // Spec 046: session mode — the operator session scores this product; no AI call from the server.
+        if (config('services.ai.import_pipeline') === 'session') {
+            return;
+        }
+
         $product  = Product::with('offers.store')->find($this->productId);
         $category = Category::with('features')->find($this->categoryId);
 

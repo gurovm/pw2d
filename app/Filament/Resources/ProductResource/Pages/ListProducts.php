@@ -46,6 +46,16 @@ class ListProducts extends ListRecords
                 ->modalHeading('Retry Failed Products')
                 ->modalDescription("This will requeue {$failedCount} failed product(s) for AI processing. {$costNote}")
                 ->action(function () {
+                    if (config('services.ai.import_pipeline') === 'session') {
+                        Notification::make()
+                            ->title('Session mode is on')
+                            ->body('Imports are scored in the Claude Code session (export-pending / apply-evaluations). Nothing was requeued.')
+                            ->warning()
+                            ->send();
+
+                        return;
+                    }
+
                     $count = 0;
                     Product::where('status', 'failed')
                         ->whereNotNull('category_id')

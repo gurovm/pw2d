@@ -40,6 +40,11 @@ class RescanProductFeatures implements ShouldQueue
 
     public function handle(): void
     {
+        // Spec 046: session mode — re-scoring happens in the operator session (export --ids); no AI call here.
+        if (config('services.ai.import_pipeline') === 'session') {
+            return;
+        }
+
         // Perf H2 (2026-08-16 audit): 'offers.store' — best_price (read a few
         // lines below) now reads $offer->store for the commission/priority
         // tiebreak; without this eager load, every offer on this product

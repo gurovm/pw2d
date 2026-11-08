@@ -75,6 +75,8 @@ final class ProductEvaluation
         private readonly ?float $amazonRating,
         private readonly ?int $amazonReviewsCount,
         private readonly array $features,
+        private readonly bool $hasMatch = false,
+        private readonly ?int $matchProductId = null,
     ) {}
 
     /**
@@ -145,7 +147,25 @@ final class ProductEvaluation
             amazonRating: self::optionalFloat($raw, 'amazon_rating'),
             amazonReviewsCount: self::optionalInt($raw, 'amazon_reviews_count'),
             features: self::validatedFeatures($raw),
+            hasMatch: array_key_exists('match', $raw),
+            matchProductId: self::optionalMatch($raw),
         );
+    }
+
+    /**
+     * Spec 046 — the session's duplicate decision: an existing product id, or null for "new product".
+     * Absent key is reported separately by {@see self::hasMatchDecision()}.
+     */
+    private static function optionalMatch(array $raw): ?int
+    {
+        $value = $raw['match'] ?? null;
+
+        return match (true) {
+            $value === null                                  => null,
+            is_int($value)                                   => $value,
+            is_string($value) && ctype_digit($value)         => (int) $value,
+            default                                          => throw new InvalidProductEvaluation('match', 'must be a product id or null'),
+        };
     }
 
     /**
@@ -306,6 +326,17 @@ final class ProductEvaluation
     public function reason(): ?string
     {
         return $this->reason;
+    }
+
+    /** Spec 046 — whether the evaluation carries a `match` decision (null counts as a decision: "new"). */
+    public function hasMatchDecision(): bool
+    {
+        return $this->hasMatch;
+    }
+
+    public function matchProductId(): ?int
+    {
+        return $this->matchProductId;
     }
 
     public function name(): ?string

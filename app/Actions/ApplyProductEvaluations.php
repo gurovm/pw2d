@@ -6,9 +6,11 @@ namespace App\Actions;
 
 use App\Enums\FinalizeOutcome;
 use App\Exceptions\InvalidProductEvaluation;
+use App\Models\AiMatchingDecision;
 use App\Models\Category;
 use App\Models\Product;
 use App\Models\Tenant;
+use App\Services\AiService;
 use App\Services\AiUsageService;
 use App\Support\ProductEvaluation;
 use Illuminate\Support\Facades\DB;
@@ -25,6 +27,7 @@ class ApplyProductEvaluations
     public function __construct(
         private readonly FinalizeProductEvaluation $finalize,
         private readonly AiUsageService $usage,
+        private readonly AiService $ai,
     ) {}
 
     /**
@@ -126,6 +129,20 @@ class ApplyProductEvaluations
             }
         }
 
+        // Spec 046 — duplicate decision made in the session. Validated against the
+        // authoritative candidate list for the EVALUATED brand (the export only
+        // offered candidates for brands found in the title).
+        $matchError = null;
+
+        if (!$eval->isIgnored()) {
+            $candidates = $this->ai->matchCandidates($eval->brand(), $tenant->id, $productId);
+            $matchError = $this->matchError($eval, $candidates);
+        }
+
+        if ($matchError !== null) {
+            return $this->row($productId, 'error', $matchError);
+        }
+
         if ($dryRun) {
             return $this->predictedRow($productId, $eval);
         }
@@ -137,6 +154,15 @@ class ApplyProductEvaluations
         // the time the catch below runs.
         try {
             return DB::transaction(function () use ($product, $category, $eval, $source, $tenant, $productId) {
+                // Seed the matching cache BEFORE finalize so its matchProduct() call
+                // hits it (no AI call) and the existing merge code runs unchanged.
+                if (!$eval->isIgnored() && $eval->hasMatchDecision()) {
+                    AiMatchingDecision::withoutGlobalScopes()->updateOrCreate(
+                        ['tenant_id' => $tenant->id, 'scraped_raw_name' => $product->name],
+                        ['existing_product_id' => $eval->matchProductId(), 'is_match' => $eval->matchProductId() !== null],
+                    );
+                }
+
                 $outcome = $this->finalize->execute($product, $category, $eval, $source);
 
                 $this->usage->record('evaluate_product', $source, [], $tenant->id);
@@ -174,11 +200,46 @@ class ApplyProductEvaluations
             return $this->row($productId, 'ignored', "DRY RUN: would ignore ({$eval->reason()})", $eval->reason());
         }
 
-        // Whether this becomes `scored` or `merged` depends on
-        // AiService::matchProduct() (an AI call), which --dry-run never
-        // invokes — so the best a dry run can report is "would score",
-        // flagging that the dedup outcome is only known on a live run.
-        return $this->row($productId, 'scored', 'DRY RUN: would score (duplicate-merge check requires a live run)');
+        if ($eval->matchProductId() !== null) {
+            return $this->row($productId, 'merged', "DRY RUN: would merge into #{$eval->matchProductId()}");
+        }
+
+        // No `match` key and no candidates for the brand: finalize will see no
+        // duplicates (a gemini-mode row without `match` may still be merged by
+        // the AI on a live run — dry-run never calls it).
+        return $this->row($productId, 'scored', 'DRY RUN: would score as new');
+    }
+
+    /**
+     * @param \Illuminate\Support\Collection<int, Product> $candidates
+     */
+    private function needsDecisionMessage(ProductEvaluation $eval, \Illuminate\Support\Collection $candidates): string
+    {
+        $shown = $candidates->take(20)->map(fn (Product $c) => "#{$c->id} {$c->name}")->implode(', ');
+        $more  = $candidates->count() > 20 ? ' +' . ($candidates->count() - 20) . ' more' : '';
+
+        return "needs a match decision for brand \"{$eval->brand()}\" — candidates: {$shown}{$more}";
+    }
+
+    /**
+     * @param \Illuminate\Support\Collection<int, Product> $candidates
+     */
+    private function matchError(ProductEvaluation $eval, \Illuminate\Support\Collection $candidates): ?string
+    {
+        $candidateIds = $candidates->pluck('id')->all();
+
+        // Gemini mode keeps its old behaviour for an absent `match`: finalize asks the AI.
+        $required = config('services.ai.import_pipeline') === 'session';
+
+        if ($candidateIds !== [] && !$eval->hasMatchDecision()) {
+            return $required ? $this->needsDecisionMessage($eval, $candidates) : null;
+        }
+
+        if ($eval->matchProductId() !== null && !in_array($eval->matchProductId(), $candidateIds, true)) {
+            return "match #{$eval->matchProductId()} is not a candidate for brand \"{$eval->brand()}\"";
+        }
+
+        return null;
     }
 
     /**

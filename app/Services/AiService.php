@@ -213,6 +213,44 @@ PROMPT;
     }
 
     /**
+     * Rules for deciding whether a scraped title is the same product as an existing one.
+     * Shared by the Gemini prompt in matchProduct() and the session-mode export (Spec 046).
+     */
+    public const MATCH_RULES = "MATCH RULES:\n"
+        . "- Color/finish variants of the SAME model ARE matches (e.g., 'Black' vs 'Silver').\n"
+        . "- Flow control / plumb variants of the same model ARE matches.\n"
+        . "NOT MATCHES (return false):\n"
+        . "- Different model numbers (e.g., BES880 vs BES881, FAST V vs FAST R).\n"
+        . "- Different product lines even if names sound similar (e.g., 'Dedica' vs 'La Specialista').\n"
+        . "- Different generations or successors (e.g., 'Synchronika' vs 'Synchronika II').\n"
+        . "- Functionally different variants (e.g., 'Auto' vs 'Manual Paddle').\n"
+        . "- Different sub-model names (e.g., 'Appartamento TCA' vs 'Appartamento Serie Nera').\n"
+        . "- Limited/anniversary editions vs standard models.\n\n"
+        . "When in doubt, return false. False negatives (missing a match) are far less harmful than false positives (merging different products).";
+
+    /**
+     * Live products of the same tenant and (fuzzy-matched) brand that a scraped title could duplicate.
+     *
+     * Fuzzy brand comparison handles AI spelling variants ("De'Longhi" vs "DeLonghi").
+     * SQL REPLACE strips: ASCII apostrophe, right single quote (U+2019), backtick, double quote.
+     *
+     * @return Collection<int, Product> Only `id` and `name` are loaded.
+     */
+    public function matchCandidates(string $brand, ?string $tenantId, ?int $excludeProductId = null): Collection
+    {
+        return Product::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->whereHas('brand', fn($q) => $q->whereRaw(
+                "LOWER(REPLACE(REPLACE(REPLACE(REPLACE(name, '''', ''), '\u{2019}', ''), '`', ''), '\"', '')) = ?",
+                [static::normalizeBrandForComparison($brand)]
+            ))
+            ->whereNull('status')
+            ->where('is_ignored', false)
+            ->when($excludeProductId, fn($q) => $q->where('id', '!=', $excludeProductId))
+            ->get(['id', 'name']);
+    }
+
+    /**
      * AI Memory Matching: check if a scraped title matches an existing product.
      *
      * Flow: cache check → heuristic (no brand products = skip AI) → AI call → save decision.
@@ -233,18 +271,7 @@ PROMPT;
         }
 
         // STEP 2: Heuristic — if no products exist for this brand, nothing to match against.
-        // Use fuzzy brand comparison to handle AI spelling variants ("De'Longhi" vs "DeLonghi").
-        // SQL REPLACE strips: ASCII apostrophe, right single quote (U+2019), backtick, double quote.
-        $existingProducts = Product::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->whereHas('brand', fn($q) => $q->whereRaw(
-                "LOWER(REPLACE(REPLACE(REPLACE(REPLACE(name, '''', ''), '\u{2019}', ''), '`', ''), '\"', '')) = ?",
-                [static::normalizeBrandForComparison($brand)]
-            ))
-            ->whereNull('status')
-            ->where('is_ignored', false)
-            ->when($excludeProductId, fn($q) => $q->where('id', '!=', $excludeProductId))
-            ->get(['id', 'name']);
+        $existingProducts = $this->matchCandidates($brand, $tenantId, $excludeProductId);
 
         if ($existingProducts->isEmpty()) {
             // Save negative decision so we don't re-check
@@ -257,6 +284,11 @@ PROMPT;
             return null;
         }
 
+        // Spec 046: in session mode the operator session decides the match at apply time.
+        if (config('services.ai.import_pipeline') === 'session') {
+            return null;
+        }
+
         // STEP 3: Ask AI — does this scraped title match any existing product?
         $productList = $existingProducts->pluck('name')->values()->toArray();
         $listJson = json_encode($productList);
@@ -266,17 +298,7 @@ PROMPT;
             . "Brand: \"{$brand}\"\n\n"
             . "Here are ALL existing products we have for this brand:\n{$listJson}\n\n"
             . "Does the scraped title refer to the EXACT SAME core product model as any item in the list?\n\n"
-            . "MATCH RULES:\n"
-            . "- Color/finish variants of the SAME model ARE matches (e.g., 'Black' vs 'Silver').\n"
-            . "- Flow control / plumb variants of the same model ARE matches.\n"
-            . "NOT MATCHES (return false):\n"
-            . "- Different model numbers (e.g., BES880 vs BES881, FAST V vs FAST R).\n"
-            . "- Different product lines even if names sound similar (e.g., 'Dedica' vs 'La Specialista').\n"
-            . "- Different generations or successors (e.g., 'Synchronika' vs 'Synchronika II').\n"
-            . "- Functionally different variants (e.g., 'Auto' vs 'Manual Paddle').\n"
-            . "- Different sub-model names (e.g., 'Appartamento TCA' vs 'Appartamento Serie Nera').\n"
-            . "- Limited/anniversary editions vs standard models.\n\n"
-            . "When in doubt, return false. False negatives (missing a match) are far less harmful than false positives (merging different products).\n\n"
+            . self::MATCH_RULES . "\n\n"
             . "Return ONLY a JSON object:\n"
             . '{"is_match": true, "matched_product_name": "Exact Name From List"}' . "\n"
             . "or\n"

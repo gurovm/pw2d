@@ -1,8 +1,21 @@
-# Runbook — Bouncer overflow in a Claude Code session (Spec 039)
+# Runbook — scoring imports in a Claude Code session (Spec 039; session-first with Spec 046)
 
-**When to use:** after an import, when Gemini has stopped processing — products sit at `pending_ai` with
-`429` rate-limit errors in the log, or at `status = 'failed'` after retries. Typical trigger: the admin
-model's daily cap (~250 evaluations, see memory `gemini-daily-cap`).
+**When to use:**
+- **Session mode (Spec 046, prod `AI_IMPORT_PIPELINE=session`):** after *every* import. The server makes no AI calls
+  for imports. New products sit at `pending_ai` until this pass scores them and decides duplicates.
+- **Gemini mode (default):** as the overflow, when Gemini has stopped. Products sit at `pending_ai` with `429` errors,
+  or at `status = 'failed'` after retries. The typical trigger is the admin model's daily cap (~250 evaluations,
+  see memory `gemini-daily-cap`).
+
+**Duplicate check (Spec 046):** the export gives each product `original_title` and
+`match_candidates: {"<Brand>": [{id, name}]}` for every tenant brand found in the title. The `rules` end with the
+match rules. Each scored product returns `"match": <candidate id>` (same product: its offers merge into that id) or
+`null` (new). If the title doesn't name the scored brand, omit `match`. In that case the dry run lists that brand's
+candidates as an `error` row; add `match` and re-run the dry run.
+- Known limit: two listings of the same model in **one** export can't match each other, because neither is a
+  candidate until applied. Look for these in the batch, apply the first one, then re-export the second with
+  `--ids=<id>`.
+- Feature re-scoring after a product moves category: `export-pending pw2d <slug> --ids=<id>`.
 
 **When not to use:** as a scheduled or unattended job. This path runs only with the operator in the
 session. It uses the Claude Code subscription interactively, the same way landing-page prose is written.
@@ -52,7 +65,8 @@ Return ONLY a JSON object: {"evaluations": [ ... one per product, same order ...
 Scored product:
   {"product_id": <id>, "name": "Brand Model (≤ 60 chars, ≤ 8 words)", "brand": "Normalized brand",
    "ai_summary": "Two blunt sentences.", "price_tier": 1|2|3|null,
-   "features": {"<feature name exactly as given>": {"score": 1-100, "reason": "one sentence"}, ...}}
+   "features": {"<feature name exactly as given>": {"score": 1-100, "reason": "one sentence"}, ...},
+   "match": <id from match_candidates[brand]> | null}      ← Spec 046; omit only when match_candidates has no entry for the brand
 
 Ignored product:
   {"product_id": <id>, "status": "ignored",
@@ -100,6 +114,7 @@ own inconsistency (it scored three passive wired lavs' Battery Endurance at 20 a
 ## Trust gate (Spec 039 T5)
 
 Until the session path has passed the replay gate, it is the **overflow** path only — Gemini first.
+**Session-first (Spec 046) needs a second passing run on a different category before prod's switch is flipped** (Spec 039 §6). Lavalier passed on 08-29. Duplicate decisions have no gate of their own yet: read every merge on the first session-mode imports.
 To run the gate:
 
 ```
@@ -127,3 +142,5 @@ allowance is half of Opus's and is reserved for planning).** Sonnet 5 passes but
 | apply exits 2, `Refusing to apply: N job(s) still queued` | step 2's `SELECT COUNT(*) FROM jobs` was skipped, or a job was queued after the check (worker restart, `queue:retry`, another import) — a queued `ProcessPendingProduct` job ignores product status and can overwrite what this apply just finalized | wait for the queue to drain and re-run; `--force` overrides but only if you have confirmed no product in this file overlaps with a queued job |
 | no `claude-code-session` row in `ai_usage` | apply ran with `--dry-run`, or the pricing-map entry is missing (row would show cost NULL + a warning in `laravel.log`) | check `config/services.php` pricing map |
 | page still stale after regenerate | products unchecked → rescan was skipped | step 8 before step 9 |
+| dry-run `error: needs a match decision for brand "X" — candidates: …` | session mode; the title doesn't name the brand, so the export offered no candidates | pick the same product from the listed ids (or `null` for new), add `match`, re-run the dry run |
+| dry-run `error: match #N is not a candidate for brand "X"` | the id isn't a live product of the scored brand (wrong brand, or a pending/ignored product) | fix `match` or the brand; never point at an id outside the candidates |

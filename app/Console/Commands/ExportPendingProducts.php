@@ -24,6 +24,7 @@ class ExportPendingProducts extends Command
                             {--status=pending_ai,failed : Comma list; also accepts "processed" for a blind calibration export}
                             {--limit= : Max products exported per category}
                             {--out= : Output file path (default storage/app/bouncer/TENANT-CATEGORY_OR_ALL-TIMESTAMP.json)}
+                            {--ids= : Comma list of product ids; exports exactly these products of the tenant, any status}
                             {--anchors=5 : Number of processed products included as scoring anchors, per category}';
 
     protected $description = 'Spec 039 T3 — export pending/failed (or processed, for calibration) products for operator-session evaluation';
@@ -54,9 +55,13 @@ class ExportPendingProducts extends Command
         $limitOption  = $this->option('limit');
         $limit        = $limitOption !== null && $limitOption !== '' ? (int) $limitOption : null;
         $anchors      = (int) $this->option('anchors');
+        $idsOption    = (string) $this->option('ids');
+        $ids          = $idsOption === ''
+            ? null
+            : array_values(array_unique(array_map('intval', array_filter(array_map('trim', explode(',', $idsOption)), 'ctype_digit'))));
 
         try {
-            $export = $action->execute($tenant, $categorySlug, $statuses, $limit, $anchors);
+            $export = $action->execute($tenant, $categorySlug, $statuses, $limit, $anchors, $ids);
         } catch (\InvalidArgumentException $e) {
             $this->error($e->getMessage());
             return self::FAILURE;

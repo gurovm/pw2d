@@ -35,6 +35,11 @@ return [
         ],
     ],
 
+    'ai' => [
+        // 'gemini' (default) | 'session' — Spec 046: in session mode the server makes no AI calls for imports.
+        'import_pipeline' => env('AI_IMPORT_PIPELINE', 'gemini'),
+    ],
+
     'gemini' => [
         'api_key'     => env('GEMINI_API_KEY'),
         'site_model'  => env('AGENT_SITE_MODEL', 'gemini-2.5-flash'),

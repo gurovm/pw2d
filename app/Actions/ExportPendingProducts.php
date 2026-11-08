@@ -9,6 +9,7 @@ use App\Models\Category;
 use App\Models\Product;
 use App\Models\ProductOffer;
 use App\Models\Tenant;
+use App\Services\AiService;
 use App\Support\BouncerRules;
 use Illuminate\Support\Carbon;
 
@@ -30,6 +31,19 @@ use Illuminate\Support\Carbon;
  */
 class ExportPendingProducts
 {
+    /** Spec 046 — appended to `rules`, ahead of the shared match rules. */
+    private const MATCH_PREAMBLE = "\n\n=== DUPLICATE CHECK (\"match\") ===\n"
+        . "For every SCORED product, add \"match\": the id of the product in match_candidates[<the brand you scored it as>] that is the SAME product, or null if it is new. "
+        . "If match_candidates has no entry for the brand you scored it as, OMIT \"match\" (do not send null) — the apply step will list the candidates. Ignored products carry no \"match\".\n"
+        . "Decide using these rules:\n";
+
+    /** @var array<string, string>|null Display name => normalized name, built once per execute(). */
+    private ?array $normalizedBrands = null;
+
+    private string $tenantId = '';
+
+    public function __construct(private readonly AiService $ai) {}
+
     /**
      * @param array<int, string> $statuses Raw --status values, e.g.
      *   ['pending_ai', 'failed'] or ['processed'] (the blind-calibration mode).
@@ -38,9 +52,12 @@ class ExportPendingProducts
      * @throws \InvalidArgumentException When a given category slug does not
      *   resolve to a leaf category of this tenant.
      */
-    public function execute(Tenant $tenant, ?string $categorySlug, array $statuses, ?int $limit, int $anchorsCount): array
+    public function execute(Tenant $tenant, ?string $categorySlug, array $statuses, ?int $limit, int $anchorsCount, ?array $ids = null): array
     {
-        $isProcessed = in_array('processed', $statuses, true);
+        $this->normalizedBrands = null;
+        $this->tenantId         = $tenant->id;
+        // --ids (Spec 046) exports exactly those products, never the blind calibration shape.
+        $isProcessed = $ids === null && in_array('processed', $statuses, true);
         $brands      = $this->brandNames();
 
         if ($categorySlug !== null) {
@@ -50,7 +67,7 @@ class ExportPendingProducts
                 throw new \InvalidArgumentException("No leaf category found with slug \"{$categorySlug}\" (parent/hub categories are not exportable).");
             }
 
-            $block = $this->buildCategoryBlock($category, $isProcessed, $statuses, $limit, $anchorsCount);
+            $block = $this->buildCategoryBlock($category, $isProcessed, $statuses, $limit, $anchorsCount, $ids);
 
             return [
                 'meta'     => $this->meta($tenant, $statuses, $block['count']),
@@ -68,7 +85,7 @@ class ExportPendingProducts
         $totalCount = 0;
 
         foreach ($leafCategories as $category) {
-            $block = $this->buildCategoryBlock($category, $isProcessed, $statuses, $limit, $anchorsCount);
+            $block = $this->buildCategoryBlock($category, $isProcessed, $statuses, $limit, $anchorsCount, $ids);
 
             if ($block['count'] === 0) {
                 continue;
@@ -94,13 +111,15 @@ class ExportPendingProducts
     /**
      * @return array{category: array, rules: string, anchors: array, products: array, count: int}
      */
-    private function buildCategoryBlock(Category $category, bool $isProcessed, array $statuses, ?int $limit, int $anchorsCount): array
+    private function buildCategoryBlock(Category $category, bool $isProcessed, array $statuses, ?int $limit, int $anchorsCount, ?array $ids = null): array
     {
         $category->loadMissing('features');
 
-        $productsQuery = $isProcessed
+        $productsQuery = $ids !== null
+            ? Product::where('category_id', $category->id)->whereIn('id', $ids)
+            : ($isProcessed
             ? Product::where('category_id', $category->id)->whereNull('status')->where('is_ignored', false)
-            : Product::where('category_id', $category->id)->whereIn('status', $statuses)->where('is_ignored', false);
+            : Product::where('category_id', $category->id)->whereIn('status', $statuses)->where('is_ignored', false));
 
         $productsQuery->with('offers.store')->orderBy('id');
 
@@ -132,7 +151,7 @@ class ExportPendingProducts
                     'is_higher_better' => $f->is_higher_better,
                 ])->values()->all(),
             ],
-            'rules'    => BouncerRules::text($category->name, $category->bouncer_notes),
+            'rules'    => BouncerRules::text($category->name, $category->bouncer_notes) . self::MATCH_PREAMBLE . AiService::MATCH_RULES,
             'anchors'  => $this->buildAnchors($category, $anchorsCount, $excludeAnchorIds),
             'products' => $products->map(fn (Product $p) => $this->buildProductEntry($p, $category, $isProcessed))->values()->all(),
             'count'    => $products->count(),
@@ -194,9 +213,49 @@ class ExportPendingProducts
         // current pipeline status — a fresh evaluator has no such signal.
         if (!$isProcessed) {
             $entry['status'] = $product->status;
+
+            // Spec 046: exact string finalize passes to matchProduct() — the decision cache key.
+            // Withheld from the blind calibration export (the name there is AI-shaped).
+            $entry['original_title']   = $product->name;
+            $entry['match_candidates'] = $this->matchCandidatesFor($product);
         }
 
         return $entry;
+    }
+
+    /**
+     * Candidates per tenant brand found as a whole word in the product's title.
+     * Batch stubs have no brand until scored, so the brand can't be read from the product;
+     * ApplyProductEvaluations re-validates against the brand the evaluation actually picked.
+     *
+     * @return array<string, array<int, array{id: int, name: string}>>
+     */
+    private function matchCandidatesFor(Product $product): array
+    {
+        $this->normalizedBrands ??= Brand::pluck('name')->unique()
+            ->mapWithKeys(fn (string $name) => [$name => AiService::normalizeBrandForComparison($name)])
+            ->filter(fn (string $n) => $n !== '')
+            ->all();
+
+        $title  = AiService::normalizeBrandForComparison($product->name);
+        $result = [];
+
+        foreach ($this->normalizedBrands as $brand => $normalized) {
+            if (!preg_match('/(?<![a-z0-9])' . preg_quote($normalized, '/') . '(?![a-z0-9])/u', $title)) {
+                continue;
+            }
+
+            $candidates = $this->ai->matchCandidates($brand, $this->tenantId, $product->id)
+                ->map(fn (Product $c) => ['id' => $c->id, 'name' => $c->name])
+                ->values()
+                ->all();
+
+            if ($candidates !== []) {
+                $result[$brand] = $candidates;
+            }
+        }
+
+        return $result;
     }
 
     private function representativeOffer(Product $product): ?ProductOffer
