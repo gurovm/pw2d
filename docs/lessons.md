@@ -4,6 +4,23 @@ Living document of quirks, gotchas, and mistakes worth not repeating. Add new en
 
 ---
 
+## 2026-11-08 — Said a Gemini outage blocks guide rebuilds; rebuilds have been written in-session since 07-04
+
+Gemini returned 402 (prepaid credits depleted) and the architect told the owner it "blocks imports, every rebuild and price patch". It doesn't: by the owner's 07-04 decision (memory `claude-vs-pipeline-division`) only the per-request and per-product loops run on Gemini (site search, compare chat, import scoring and matching); guides and VS pages are drafted in-session and saved by script (the 11-01 keyboards guide, `pw2d:vs-pages:save`), and import scoring has the in-session fallback (`docs/ops/bouncer-session.md`). The owner's next question ("can the subscription do this?") exposed it. **Rule:** before saying an outage blocks a task, name the code path that does the task today (the last run's summary or script) — not the one it used to use.
+
+## 2026-11-07 — Told the owner to "turn on the VPN" for a failure the VPN had nothing to do with
+
+PostHog failed with a certificate mismatch, the DNS showed a Bezeq block page, and the architect handed the owner
+"turn on the VPN" because the VPN appears in another lesson (the extension's). The owner corrected it. Two checks would
+have settled it: the 11-02 transcript ran the same read from the same Mac, and `dig @1.1.1.1` got the same block page,
+so the line intercepts DNS and the VPN was never the variable. **Rule:** before telling the owner how to fix an access
+failure, find the last run that worked (transcripts in `~/.claude/projects/…/*.jsonl` show the exact command and date),
+name what differs, and test that one thing. Extends 2026-09-21: an untested cause is a claim too. Same session, smaller:
+the architect placed the filter "in the Bezeq router or Bezeq's network" while the Mac's first hop was the Deco mesh it
+had just identified, and that's where it was. List every hop on the path as a candidate.
+
+---
+
 ## 2026-10-29 — Proposed a picker fix on a stale column; the owner approved it before the trace caught it
 
 The NuPhy Air75 HE pick read `stock_status = out_of_stock` with no `unavailable` flag, and the architect told the owner

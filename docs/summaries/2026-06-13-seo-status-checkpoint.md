@@ -1464,3 +1464,129 @@ c2d (all 0 clicks): "best pour over coffee maker for beginners" `?preset=beginne
 2. c2d clicks per week: back to ≥ 35, or ~27?
 3. pw2d product pages on page one per day, without bot queries.
 4. Express vs Pro: page one by the ~11-16 gate?
+
+## UPDATE — 2026-11-07 check: the bot queries grew on c2d (87% of this week's impressions, now also on a KitchenAid product page) and ended on pw2d. Under them, c2d's real page-one impressions keep rising (~3× since mid-October) while clicks hold at ~28/week. pw2d product pages are still almost invisible. Wait; no on-page spec. Affiliate estimate c2d ≈ $23/month (trigger not met). The drawer change shows no readable effect: store clickers stay ~4 a week while c2d visitors doubled.
+
+*(Due ~11-07; run 11-07. GSC through 11-04 on both tenants; week 202644 = 4 days, 11-01 → 04.)*
+
+**Pipeline:** 4/4 HEALTHY. GSC 11-04 on both tenants (no lag between them), GA4 11-06. No SEO errors and no
+`outbound clicks failed` in the log.
+
+### Bot impressions (GSC API, query level; "bot" = queries matching `review 20\d\d`, every one with 0 clicks)
+- **c2d 10-18 → 11-04:** 124 such queries = **14,307 of 17,809** query-attributed impressions (80%). 11-01 → 04 alone:
+  8,032 of 9,178 (87%).
+- **New target:** `/product/kitchenaid-kcm4212-cold-brew-coffee-maker-4f7c9`: 6,257 impressions 10-25 → 11-04 from one
+  query ("kitchenaid cold brew maker review 2026"), position 5.0, 0 clicks. The cold brew guide still takes "hp …" 1,848
+  and "lenovo …" 1,157 in four days.
+- **A second template** sits on c2d preset pages at lower volume, also 0 clicks: "best silicone / waterproof pour over
+  coffee maker", "stroller / bicycle / suitcase vs pour over coffee maker", "best cold brew maker for developers /
+  writers / teens". Treat as bot.
+- **pw2d: passed.** 469 bot impressions in the 10-25 week → 35 in 11-01 → 04.
+
+### Trajectory (28d)
+| Metric (28d) | pw2d 11-02 | **pw2d 11-07** | c2d 11-02 | **c2d 11-07** |
+|---|---|---|---|---|
+| Pages w/ impressions | 413 | **382** | 408 | **404** |
+| Impressions | 6,161 (4,774 without) | **5,443** (≈4,910 without) | 14,606 (9,908 without) | **24,984** (≈10,680 without) |
+| Clicks | 11 | **7** | 103 | **108** |
+| Weighted pos | 31.9 (34.9) | **30.3** (≈32.6) | 14.5 (16.8) | **10.7** (≈15.0) |
+| CTR | 0.18% | **0.13%** (≈0.14%) | 0.71% | **0.43%** (≈1.0%) |
+
+"Without" on 11-02 dropped the two bot-hit guides entirely; on 11-07 it subtracts only the `review 20xx` impressions
+(and their positions), so the two are close but not the same method.
+
+### Position buckets, stored table (raw impressions per week; 202644 = 4 days)
+| tenant | wk | ≤10 | 11–20 | 21–50 | 50+ | clicks (≤10) |
+|---|---|---|---|---|---|---|
+| pw2d | 202642 | 189 | 158 | 104 | 71 | 3 (1) |
+| pw2d | 202643 | 830 | 369 | 139 | 134 | 1 (1) |
+| pw2d | 202644 | 242 | 101 | 149 | 57 | 0 (0) |
+| c2d | 202642 | 1,488 | 607 | 263 | 42 | 40 (30) |
+| c2d | 202643 | 7,805 | 1,305 | 242 | 57 | 27 (24) |
+| c2d | 202644 | 9,542 | 458 | 152 | 17 | 16 (13) |
+
+### Page-one impressions without bot queries (GSC API, query-attributed only, so lower than the table above)
+| tenant | wk 10-04 | 10-11 | 10-18 | 10-25 | 11-01 (4 d) |
+|---|---|---|---|---|---|
+| c2d ≤10 | 434 | 339 | 432 | 987 | **749** (~1,310/wk pace) |
+| pw2d ≤10 | 136 | 164 | 71 | 247 | **195** (~340/wk pace) |
+
+- **c2d product pages, page one per day (clean):** 10-18 → 24 ~53/day; 10-25 → 31 ~67/day; 11-01 → 04: 74, 106, 80, 86.
+  Real and rising.
+- **pw2d product pages, page one per day (clean):** 1–10 a day since 10-18 (Q3 answered: no recovery). Phase B title read
+  stays on 11-18.
+- **c2d clicks per week:** 40 (10-18), 27 (10-25), 16 in 4 days (~28/wk pace). Q2 answered: ~28, not back to 35. Clean
+  page-one impressions tripled while clicks did not move.
+
+### Google clicks → store clicks (28d)
+- **c2d: 108 → 21** (11-02: 103 → 21). `/compare/pour-over` 3, Bezzera LUCE S PID 2, then 1 each: Epeios, Timemore C3 ESP,
+  Bezzera Matrix DE, BZ10, Alexander Greek mill, Timemore Chestnut Xlite, `/compare/super-automatic`, Mecity,
+  `/compare/semi-automatic`, Soma, Hario V60 Fit, Greater Goods, Quick Mill Pippa, `/compare/gooseneck`, RHD, ECM
+  Mechanika Max II.
+- **pw2d: 7 → 3**, the same three as 11-02 (Keychron K8 HE, Micropack split keyboard, `/compare/gaming-chat-headsets`).
+
+### Estimated affiliate revenue (PostHog, 28d, ×30/28; read from prod)
+**Access:** on the owner's home line `eu.posthog.com` resolves to Bezeq's **Bcyber** block page
+(`ap-blockpage.prod.bzq.securingsam.com`, "Bezeq protects you with the Bcyber service… the content may be unsafe").
+Every DNS server gives that answer, even `dig @1.1.1.1`, and nothing on the Mac does it (no Bezeq app, filter
+extension or profile, VPNs off, hosts file clean). It was Bcyber running in the **TP-Link Deco** mesh (192.168.68.1, the
+Mac's first hop); the owner hadn't known it was on and turned it off in the Deco app the same day, after which
+`eu.posthog.com` resolved to PostHog again and the local read worked. This week's numbers were read from prod, with the
+personal key sent over ssh stdin and not saved there (owner approved 11-07).
+
+- **c2d ≈ $23/month** (Whole Latte Love **$20** from 7 clicks on $999–8,500 machines: Dalla Corte Mina $8,500, Matrix DE,
+  Sole, Mechanika Max II, LUCE S, BZ10, Pippa. The Mina click alone is ~35% of the total. Amazon **$3** from 14 clicks,
+  $20–1,748; the De'Longhi Eletta Explore click is ~70% of the Amazon figure). Up from $17 (11-02).
+- **pw2d ≈ $0.4/month** (4 Amazon clicks: Keychron K8 HE $130–140, AULA F99 Pro $76, HyperX Cloud III $70, Micropack $46).
+- **Trigger ($50/month for ~a month): not met, 0 of 5 weeks.**
+
+### Drawer change (auto-open off since 10-19 ~11:10 UTC): no readable effect
+- Saved funnel `BFrlzHNY` (c2d, test accounts filtered, 1-day window): before 09-21 → 10-19 **128 → 18 (14.1%)**; after
+  10-19 → 11-07 **155 → 9 (5.8%)**.
+- The rate fell because visitors doubled, not because store clickers fell. By week first seen: visitors 24, 25, 41, 33,
+  **51, 55, 58**; store clickers 3, 6, 5, 4, **3, 5, 2**. The new visitors are mostly product-page landers from Google
+  (13 → 48 a week), and they don't click through.
+- Manual drawer opens: 1 in the 28 days before, **0 in the 19 days after**. The drawer is effectively unused now.
+- **Read:** the change neither helped nor clearly hurt; store clicks stay ~4 people a week. The open question is why the
+  doubled product-page traffic doesn't click through (the mobile first-screen and product-page-depth items in todo).
+
+### Target preset queries (14d, positions ≤ 50, bot templates removed)
+pw2d:
+
+| Query | 10-24 | 11-02 | **11-07** |
+|---|---|---|---|
+| ergonomic keyboard for programmers / developers (`?preset=programmer`) | 10.0 / 10.0 | 8.4 / 13.6 | **8.4 / 8.0** (13 + 6 impr) |
+| rsi keyboard (`?preset=rsi-sufferer`) | 10.7 | 11.3 | **8.8** (4) |
+| best (mechanical) keyboard for streamers (`?preset=streamer`) | gone | 11.1 / 9.9 | **11.1 / 9.9** (21 + 7) |
+| gaming headset for remote workers (`?preset=remote-worker`) | gone | 12.1 | **11.6** (30) |
+
+The streamer preset also shows for "best piano keyboard for streamers" (119 impressions at 8.0, 0 clicks): wrong intent.
+
+c2d (all 0 clicks): "best pour over coffee maker for beginners" `?preset=beginner` **8.3** (8.3), "best durable pour over
+coffee maker" `?preset=traveler` 4.9 (3.1), "semi-automatic espresso for beginners" 6.0 (6.0), "best superautomatic espresso
+machines for a busy coffee shop" `?preset=office-hero` 9.1 (new), "best gooseneck kettle" on `?preset=tea-drinker` 27.3.
+
+### `/best/` and `/vs/` pages (14d)
+- **`/vs/profitec-go-vs-rancilio-silvia`: 245 impr, 5 clicks, pos 7.1**, holds page one. **Express vs Pro 59 impr at 15.1**
+  (11-02: 20.4), climbing, not on page one yet. Gate ~11-16 (≥ 2 of 5 on page one) passes only if Express vs Pro gets
+  there; the three Jura pages are unwritten.
+- c2d `/best/` (cold brew's 8,450 left out, bot): pour-over 61 / 8.7, semi-automatic 45 / 8.5 (1 click), super-automatic
+  66 / 21.3 (1 click), gooseneck 52 / 11.9, grinders 61 / 29.8.
+- pw2d `/best/`: mechanical keyboards 851 / 12.8 over 14 days, but 171 at 18.7 for 11-01 → 04 (bot days gone; rebuilt
+  11-01, churn expected); ergonomic 58 / 8.8, lavalier 17 / 5.8, podcast mics 8 / 8.8, headsets 3 / 8.3.
+
+### Decisions (2026-11-07)
+- **Ambiguous on impressions → wait, no new on-page spec.** Read c2d by clean page-one impressions and clicks; the raw
+  totals are mostly bot until the burst ends. The bot queries cost nothing and need no action.
+- **c2d:** clean page-one impressions ~3× since mid-October, clicks flat at ~28/week. If that holds for two more weeks,
+  CTR on the pages that gained (product pages at positions 5–10) becomes the question, not visibility.
+- **pw2d:** product pages nearly invisible on page one; the Phase B read (11-18) is the next decision.
+- **Affiliate trigger not met** (c2d ≈ $23, pw2d ≈ $0.4). No action.
+- **Drawer:** leave it off; no readable effect. Next lever is product-page click-through, not the drawer.
+
+### Next check (~2026-11-14, with the weekly picks run)
+1. c2d bot burst: still on the KitchenAid page and the cold brew guide?
+2. c2d clean page-one impressions per week (GSC API) and clicks per week: does the click line start to follow?
+3. Express vs Pro on page one by the ~11-16 gate?
+4. PostHog (from prod, unless Bcyber lets `eu.posthog.com` through): affiliate estimate; c2d store clickers per week.
+5. Phase B read 11-18.
