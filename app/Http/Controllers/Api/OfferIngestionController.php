@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Api;
 
+use App\Actions\BuildWeeklyRescanList;
 use App\Http\Controllers\Controller;
-use App\Models\LandingPage;
 use App\Models\ProductOffer;
 use App\Services\OfferIngestionService;
 use App\Support\ListingHealth;
@@ -83,15 +83,14 @@ class OfferIngestionController extends Controller
      * health_checked_at/updated_at first (never-DOM-checked offers are
      * prioritized via the updated_at fallback).
      *
-     * `scope=picks`: every offer of every product that is a pick (any role) on
-     * ANY of this tenant's landing pages — any status (draft or published), any
-     * category — so the weekly "verify live picks" pass covers exactly what
-     * readers can click. `category_id` is accepted but deliberately IGNORED in
+     * `scope=picks`: the weekly run — see {@see BuildWeeklyRescanList} (picks on
+     * any landing page, comparison-page products, and products whose own page got
+     * a click in the last 28 days; any status, any category). `category_id` is accepted but deliberately IGNORED in
      * this mode (not validated, not used to filter) — see docs/questions.md:
      * a stale/leftover client-side category_id must never silently narrow a
      * picks sweep.
      */
-    public function rescanList(Request $request): JsonResponse
+    public function rescanList(Request $request, BuildWeeklyRescanList $weeklyList): JsonResponse
     {
         $scope = $request->input('scope', 'category');
 
@@ -104,7 +103,7 @@ class OfferIngestionController extends Controller
         $validated = $request->validate($rules);
 
         $offers = $scope === 'picks'
-            ? $this->picksScopeOffers()
+            ? $weeklyList->handle(tenant('id'))
             : $this->categoryScopeOffers((int) $validated['category_id']);
 
         return response()->json(['success' => true, 'offers' => $offers]);
@@ -127,84 +126,8 @@ class OfferIngestionController extends Controller
                 'offer_id'        => $offer->id,
                 'product_id'      => $offer->product_id,
                 'url'             => $offer->url,
-                'asin'            => basename(parse_url($offer->url, PHP_URL_PATH)),
+                'asin'            => basename((string) parse_url($offer->url, PHP_URL_PATH)),
                 'last_scanned_at' => $offer->health_checked_at,
             ]);
-    }
-
-    /**
-     * All offers (every store, not just `best_offer`) of every product that
-     * appears in ANY of this tenant's landing pages' `picks` JSON — no
-     * is_ignored/status/category filter, unlike the category scope: a pick
-     * that has since gone ignored is exactly the kind of drift this pass
-     * exists to catch, not something to silently skip.
-     *
-     * Each row also carries `category_id` (the product's own, NOT the ignored
-     * request param): `POST /api/extension/ingest-offer` requires category_id,
-     * and a picks run spans every category, so the extension has no single
-     * value to send back for a re-scanned pick without it (T2 contract
-     * addendum, docs/specs/031-content-maintenance-cadence.md).
-     */
-    private function picksScopeOffers(): Collection
-    {
-        $slugsByProductId = $this->pickProductSlugs();
-
-        if ($slugsByProductId->isEmpty()) {
-            return collect();
-        }
-
-        return ProductOffer::query()
-            // Security: API controllers running outside domain-based tenancy
-            // middleware must scope explicitly (CLAUDE.md) — product IDs already
-            // came from this tenant's own landing pages, but this is defense in
-            // depth rather than relying solely on that upstream filter.
-            ->where('tenant_id', tenant('id'))
-            ->whereIn('product_id', $slugsByProductId->keys())
-            ->with('product:id,category_id')
-            ->orderByRaw('COALESCE(health_checked_at, updated_at) asc')
-            ->limit(500)
-            ->get(['id', 'product_id', 'url', 'health_checked_at'])
-            ->map(fn (ProductOffer $offer) => [
-                'offer_id'          => $offer->id,
-                'product_id'        => $offer->product_id,
-                'category_id'       => $offer->product?->category_id,
-                'url'               => $offer->url,
-                'asin'              => basename(parse_url($offer->url, PHP_URL_PATH)),
-                'last_scanned_at'   => $offer->health_checked_at,
-                'landing_page_slug' => $slugsByProductId->get($offer->product_id),
-            ]);
-    }
-
-    /**
-     * Every distinct pick product_id across this tenant's landing pages
-     * (any status), mapped to a single deterministic landing_page_slug. When a
-     * product is a pick on more than one page, the first page by slug ASC wins
-     * — arbitrary but deterministic, and avoids duplicating the offer row per
-     * pick-page (see docs/questions.md).
-     *
-     * Filtered in PHP over the tenant's own bounded landing-page set — NEVER a
-     * `LIKE` against the `picks` JSON column. Same pattern, same reason, as
-     * {@see \App\Jobs\AuditLandingPageFreshnessJob::dispatchForProduct()}: MySQL
-     * normalises a native `json` column to a space-padded string on cast to
-     * text, so a space-free `LIKE '%"product_id":N,%'` pattern silently never
-     * matches in production even though it passes on sqlite (Spec 030 §B1).
-     */
-    private function pickProductSlugs(): Collection
-    {
-        return LandingPage::query()
-            ->where('tenant_id', tenant('id'))
-            ->orderBy('slug')
-            ->get(['slug', 'picks'])
-            ->reduce(function (Collection $slugsByProductId, LandingPage $page) {
-                foreach ($page->picks ?? [] as $pick) {
-                    $productId = (int) ($pick['product_id'] ?? 0);
-
-                    if ($productId > 0 && !$slugsByProductId->has($productId)) {
-                        $slugsByProductId->put($productId, $page->slug);
-                    }
-                }
-
-                return $slugsByProductId;
-            }, collect());
     }
 }

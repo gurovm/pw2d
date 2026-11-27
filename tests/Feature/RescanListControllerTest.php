@@ -10,9 +10,12 @@ use App\Models\Category;
 use App\Models\LandingPage;
 use App\Models\Product;
 use App\Models\ProductOffer;
+use App\Models\SeoMetric;
 use App\Models\Store;
 use App\Models\Tenant;
+use App\Models\VsPage;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
 
 /**
@@ -460,6 +463,252 @@ class RescanListControllerTest extends TestCase
         $this->getJson('/api/extension/rescan-list?scope=picks')
             ->assertStatus(403)
             ->assertJson(['error' => 'Unauthorized.']);
+    }
+
+    // -------------------------------------------------------------------------
+    // Spec 031 T4 — clicked product pages + comparison pages in scope=picks
+    // -------------------------------------------------------------------------
+
+    private function makeClickableOffer(Category $category, string $code, string $slug, array $productAttributes = []): ProductOffer
+    {
+        return $this->makeOffer($category, $code, null, array_merge(['slug' => $slug], $productAttributes));
+    }
+
+    private function gscClick(?string $tenantId, string $slug, int $clicks, int $daysAgo = 3, int $impressions = 50): SeoMetric
+    {
+        $url = "https://example.test/product/{$slug}";
+
+        return SeoMetric::factory()->gsc()->create([
+            'tenant_id'       => $tenantId,
+            'url'             => $url,
+            'url_hash'        => hash('sha256', $url),
+            'metric_date'     => now()->subDays($daysAgo)->toDateString(),
+            'gsc_clicks'      => $clicks,
+            'gsc_impressions' => $impressions,
+        ]);
+    }
+
+    private function ga4Click(?string $tenantId, string $slug, int $clicks, int $daysAgo = 3): SeoMetric
+    {
+        $url = "/product/{$slug}";
+
+        return SeoMetric::factory()->ga4()->create([
+            'tenant_id'           => $tenantId,
+            'url'                 => $url,
+            'url_hash'            => hash('sha256', $url),
+            'metric_date'         => now()->subDays($daysAgo)->toDateString(),
+            'ga4_outbound_clicks' => $clicks,
+        ]);
+    }
+
+    /** seo_metrics.tenant_id is NOT NULL, so T4 tests run inside a real tenant (re-fetch after create: see docs/lessons.md). */
+    private function tenantCategory(): Category
+    {
+        Tenant::create(['id' => 'rescan-weekly', 'name' => 'Weekly']);
+        tenancy()->initialize(Tenant::find('rescan-weekly'));
+
+        return Category::factory()->create();
+    }
+
+    private function pickRows(): array
+    {
+        return $this->getJson('/api/extension/rescan-list?scope=picks')->assertOk()->json('offers');
+    }
+
+    #[Test]
+    public function scope_picks_includes_products_with_a_gsc_click_in_the_window_with_null_guide_slug(): void
+    {
+        $category = $this->tenantCategory();
+        $offer    = $this->makeClickableOffer($category, 'B0CLICK0001', 'clicked-gsc-product');
+        $this->makeClickableOffer($category, 'B0NOCLICK001', 'unclicked-product');
+        $this->gscClick($category->tenant_id, 'clicked-gsc-product', 2);
+
+        $rows = $this->pickRows();
+
+        $this->assertCount(1, $rows);
+        $this->assertSame($offer->id, $rows[0]['offer_id']);
+        $this->assertNull($rows[0]['landing_page_slug']);
+        $this->assertSame($category->id, $rows[0]['category_id']);
+    }
+
+    #[Test]
+    public function scope_picks_includes_products_with_only_a_ga4_store_click_from_a_bare_path(): void
+    {
+        $category = $this->tenantCategory();
+        $offer    = $this->makeClickableOffer($category, 'B0GA4CLICK1', 'clicked-ga4-product');
+        $this->ga4Click($category->tenant_id, 'clicked-ga4-product', 1);
+
+        $rows = $this->pickRows();
+
+        $this->assertCount(1, $rows);
+        $this->assertSame($offer->id, $rows[0]['offer_id']);
+        $this->assertNull($rows[0]['landing_page_slug']);
+    }
+
+    #[Test]
+    public function scope_picks_ignores_old_clicks_and_zero_click_impressions(): void
+    {
+        $category = $this->tenantCategory();
+        $this->makeClickableOffer($category, 'B0OLDCLICK1', 'old-click-product');
+        $this->makeClickableOffer($category, 'B0IMPRONLY1', 'impressions-only-product');
+        $this->makeClickableOffer($category, 'B0OLDGA4001', 'old-ga4-product');
+        $this->gscClick($category->tenant_id, 'old-click-product', 9, 29);
+        $this->gscClick($category->tenant_id, 'impressions-only-product', 0, 2, 4000);
+        $this->ga4Click($category->tenant_id, 'old-ga4-product', 5, 40);
+
+        $this->assertSame([], $this->pickRows());
+    }
+
+    #[Test]
+    public function scope_picks_does_not_include_a_same_slug_product_clicked_only_in_another_tenant(): void
+    {
+        Tenant::create(['id' => 'rescan-click-tenant-a', 'name' => 'Tenant A']);
+        $tenantA = Tenant::find('rescan-click-tenant-a');
+        tenancy()->initialize($tenantA);
+        $categoryA = Category::factory()->create();
+        $this->makeClickableOffer($categoryA, 'B0CLICKTENA1', 'shared-slug-product');
+        tenancy()->end();
+
+        Tenant::create(['id' => 'rescan-click-tenant-b', 'name' => 'Tenant B']);
+        $tenantB = Tenant::find('rescan-click-tenant-b');
+        tenancy()->initialize($tenantB);
+        $categoryB = Category::factory()->create();
+        $offerB    = $this->makeClickableOffer($categoryB, 'B0CLICKTENB1', 'shared-slug-product');
+        $this->gscClick('rescan-click-tenant-b', 'shared-slug-product', 50);
+        $this->ga4Click('rescan-click-tenant-b', 'shared-slug-product', 5);
+        tenancy()->end();
+
+        $this->withMiddleware([InitializeTenancyFromPayload::class]);
+
+        // Tenant A has the slug but no clicks of its own: only B's metric rows name it.
+        $this->withHeaders(['X-Tenant-Id' => $tenantA->id])
+            ->getJson('/api/extension/rescan-list?scope=picks')
+            ->assertOk()
+            ->assertJsonCount(0, 'offers');
+
+        $rows = $this->withHeaders(['X-Tenant-Id' => $tenantB->id])
+            ->getJson('/api/extension/rescan-list?scope=picks')
+            ->assertOk()
+            ->json('offers');
+
+        $this->assertSame([$offerB->id], array_column($rows, 'offer_id'));
+    }
+
+    #[Test]
+    public function scope_picks_matches_a_mixed_case_ga4_path_to_the_lowercase_slug(): void
+    {
+        $category = $this->tenantCategory();
+        $offer    = $this->makeClickableOffer($category, 'B0MIXEDCASE1', 'clicked-product');
+        $this->makeClickableOffer($category, 'B0MIXEDCASE2', 'other-clicked');
+        $this->ga4Click($category->tenant_id, 'Clicked-Product', 3);
+        $this->ga4Click($category->tenant_id, 'other-clicked', 1);
+
+        $this->assertSame([$offer->id => null], collect($this->pickRows())->pluck('landing_page_slug', 'offer_id')->only([$offer->id])->all());
+        $this->assertCount(2, $this->pickRows());
+    }
+
+    #[Test]
+    public function scope_picks_orders_by_group_so_a_stale_clicked_offer_sorts_after_a_fresh_pick(): void
+    {
+        $category = $this->tenantCategory();
+        $pick     = $this->makeOffer($category, 'B0FRESHPICK1', now()->subHour()->toDateTimeString());
+        $clicked  = $this->makeClickableOffer($category, 'B0STALECLK01', 'stale-clicked');
+        $clicked->forceFill(['health_checked_at' => now()->subYear()])->saveQuietly();
+        $this->makeLandingPageWithPicks($category, 'best-fresh', [$pick->product_id]);
+        $this->gscClick($category->tenant_id, 'stale-clicked', 5);
+
+        $this->assertSame([$pick->id, $clicked->id], array_column($this->pickRows(), 'offer_id'));
+    }
+    #[Test]
+    public function scope_picks_excludes_clicked_products_that_are_ignored_or_have_no_category(): void
+    {
+        $category = $this->tenantCategory();
+        $this->makeClickableOffer($category, 'B0IGNCLICK01', 'ignored-clicked', ['is_ignored' => true]);
+        $this->makeClickableOffer($category, 'B0NOCATCLK01', 'no-category-clicked', ['category_id' => null]);
+        $this->gscClick($category->tenant_id, 'ignored-clicked', 10);
+        $this->gscClick($category->tenant_id, 'no-category-clicked', 10);
+
+        $this->assertSame([], $this->pickRows());
+    }
+
+    #[Test]
+    public function scope_picks_includes_comparison_page_products_in_any_status_with_a_vs_slug(): void
+    {
+        $category = $this->tenantCategory();
+        $a1 = $this->makeOffer($category, 'B0VSDRAFTA01');
+        $b1 = $this->makeOffer($category, 'B0VSDRAFTB01');
+        $a2 = $this->makeOffer($category, 'B0VSPUBA0001');
+        $b2 = $this->makeOffer($category, 'B0VSPUBB0001');
+        $this->makeOffer($category, 'B0VSNOTUSED1');
+
+        VsPage::factory()->create([
+            'tenant_id' => $category->tenant_id, 'category_id' => $category->id, 'slug' => 'a-vs-b',
+            'product_a_id' => $a1->product_id, 'product_b_id' => $b1->product_id, 'status' => 'draft',
+        ]);
+        VsPage::factory()->published()->create([
+            'tenant_id' => $category->tenant_id, 'category_id' => $category->id, 'slug' => 'c-vs-d',
+            'product_a_id' => $a2->product_id, 'product_b_id' => $b2->product_id,
+        ]);
+
+        $slugsByOffer = collect($this->pickRows())->pluck('landing_page_slug', 'offer_id')->sortKeys()->all();
+
+        $this->assertEquals(collect([
+            $a1->id => 'vs/a-vs-b',
+            $b1->id => 'vs/a-vs-b',
+            $a2->id => 'vs/c-vs-d',
+            $b2->id => 'vs/c-vs-d',
+        ])->sortKeys()->all(), $slugsByOffer);
+    }
+
+    #[Test]
+    public function scope_picks_returns_a_pick_that_is_also_clicked_once_with_the_guide_slug(): void
+    {
+        $category = $this->tenantCategory();
+        $offer    = $this->makeClickableOffer($category, 'B0PICKCLICK1', 'pick-and-clicked');
+        $this->makeLandingPageWithPicks($category, 'best-things', [$offer->product_id]);
+        $this->gscClick($category->tenant_id, 'pick-and-clicked', 20);
+        $this->ga4Click($category->tenant_id, 'pick-and-clicked', 4);
+        VsPage::factory()->create([
+            'tenant_id' => $category->tenant_id, 'category_id' => $category->id, 'slug' => 'x-vs-y',
+            'product_a_id' => $offer->product_id,
+            'product_b_id' => Product::factory()->create(['category_id' => $category->id])->id,
+        ]);
+
+        $rows = $this->pickRows();
+
+        $this->assertCount(1, $rows);
+        $this->assertSame($offer->id, $rows[0]['offer_id']);
+        $this->assertSame('best-things', $rows[0]['landing_page_slug']);
+    }
+
+    #[Test]
+    public function scope_picks_caps_clicked_products_at_150_keeping_the_most_clicked(): void
+    {
+        $category = $this->tenantCategory();
+        $store    = Store::firstOrCreate(['slug' => 'amazon', 'tenant_id' => $category->tenant_id], ['name' => 'Amazon']);
+        $lowestId = null;
+
+        for ($i = 1; $i <= 151; $i++) {
+            $product = Product::factory()->create([
+                'category_id' => $category->id, 'status' => null, 'is_ignored' => false, 'slug' => "bulk-product-{$i}",
+            ]);
+            ProductOffer::create([
+                'tenant_id' => $category->tenant_id, 'product_id' => $product->id, 'store_id' => $store->id,
+                'url' => "https://www.amazon.com/dp/BULK{$i}", 'raw_title' => $product->name,
+            ]);
+            // Clicks are a permutation of 1..151 that is NOT insertion order: the
+            // lowest (1 click) is product 129, neither first nor last inserted.
+            $clicks = (($i * 7 + 3) % 151) + 1;
+            $this->gscClick($category->tenant_id, "bulk-product-{$i}", $clicks - 1, 2);
+            $this->gscClick($category->tenant_id, "bulk-product-{$i}", 1, 4);
+            $clicks === 1 && $lowestId = $product->id;
+        }
+
+        $rows = $this->pickRows();
+
+        $this->assertCount(150, $rows);
+        $this->assertNotNull($lowestId);
+        $this->assertNotContains($lowestId, array_column($rows, 'product_id'));
     }
 
     // NOTE (regression test for the Spec 030 §B1 `LIKE` bug): sqlite's TEXT-backed
