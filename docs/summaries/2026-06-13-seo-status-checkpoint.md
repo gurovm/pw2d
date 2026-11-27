@@ -1590,3 +1590,133 @@ machines for a busy coffee shop" `?preset=office-hero` 9.1 (new), "best goosenec
 3. Express vs Pro on page one by the ~11-16 gate?
 4. PostHog (from prod, unless Bcyber lets `eu.posthog.com` through): affiliate estimate; c2d store clickers per week.
 5. Phase B read 11-18.
+
+## UPDATE — 2026-11-27 check: pw2d's score-in-title pages are getting clicked: product-page CTR 0.67% → 0.96% while c2d (old title) stays flat, and the gain sits on "… review" queries. It's small (18 clicks in two weeks), so keep the comparison one more check. The comparison-page gate isn't met as written: GO vs Silvia is on page one with 17 clicks in 28 days, but Express vs Pro isn't on page one for its own query, and three of the five pages were never written. The c2d bots moved to two fixed queries on the cold brew guide. Affiliate estimate c2d ≈ $17/month (not met).
+
+*(Due ~11-14; two weekly checks skipped; run 11-27. GSC through 11-24 on both tenants; week 202647 = 3 days, 11-22 → 24.
+The US Black Friday week starts inside the last window.)*
+
+**Pipeline:** 4/4 HEALTHY. GSC 11-24 on both tenants (no lag between them), GA4 11-26. No SEO errors and no
+`outbound clicks failed` in the log. Prod still runs `6084244`.
+
+### Bot impressions (GSC API, query level)
+- **c2d: the "{brand} cold brew maker review 2026" template ended ~11-15** (21,228 the week of 11-08 → 406 for 11-22 → 24).
+  **From 11-17, two fixed queries replaced it on the same page**, `/best/cold-brew-makers`: "cold brew maker buying guide"
+  and "how to choose a cold brew maker", ~900–1,075 impressions **each, every day**, positions 6.5 / 9.7, 0 clicks.
+  That's ~15,200 impressions in 8 days, far beyond either query's real volume: treat as bot. The KitchenAid KCM4212
+  product page took 5,991 more template impressions 11-08 → 11-24.
+- **Bot share of c2d's query-attributed impressions, 10-30 → 11-24: 63,989 of 70,538 (91%).**
+- Persona templates continue on both tenants at low volume, all 0 clicks: c2d "best cold brew maker for parents /
+  musicians / new moms", "best pour over coffee maker for short people"; pw2d "best mechanical keyboard for bodybuilders /
+  athletes / couples", "cast iron skillet vs mechanical keyboard", "best natural / organic keyboard 2024". Left in the
+  clean numbers below (small).
+- **pw2d:** 136 `review 20xx` impressions in the window. Passed.
+
+### Trajectory (28d; stored table, 10-30 → 11-24 = 26 days of data)
+| Metric (28d) | pw2d 11-07 | **pw2d 11-27** | c2d 11-07 | **c2d 11-27** |
+|---|---|---|---|---|
+| Pages w/ impressions | 382 | **377** | 404 | **370** |
+| Impressions | 5,443 (≈4,910 without) | **4,871** (≈4,735 without) | 24,984 (≈10,680 without) | **77,161** (≈13,170 without) |
+| Clicks | 7 | **27** | 108 | **115** |
+| Weighted pos | 30.3 (≈32.6) | **17.4** (17.7 clean, query-attributed) | 10.7 (≈15.0) | **8.0** (12.0 clean, query-attributed) |
+| CTR | 0.13% | **0.55%** (≈0.57%) | 0.43% (≈1.0%) | **0.15%** (≈0.87%) |
+
+"Without" subtracts the API's bot-attributed impressions (`review 20xx` + the two cold brew queries) from the stored total.
+
+### Position buckets, stored table (raw impressions per week; 202647 = 3 days)
+| tenant | wk | ≤10 | 11–20 | 21–50 | 50+ | clicks (≤10) |
+|---|---|---|---|---|---|---|
+| pw2d | 202644 | 415 | 204 | 195 | 110 | 3 (1) |
+| pw2d | 202645 | 535 | 458 | 197 | 114 | 7 (6) |
+| pw2d | 202646 | 837 | 592 | 266 | 46 | 7 (7) |
+| pw2d | 202647 | 249 | 264 | 108 | 19 | 10 (9) |
+| c2d | 202644 | 21,311 | 819 | 227 | 37 | 25 (21) |
+| c2d | 202645 | 23,547 | 926 | 232 | 26 | 37 (31) |
+| c2d | 202646 | 18,454 | 1,015 | 224 | 16 | 21 (13) |
+| c2d | 202647 | 6,667 | 467 | 88 | 1 | 23 (18) |
+
+### Page-one impressions without bot queries (GSC API, query-attributed; [product / best / compare / vs])
+| tenant | wk 10-18 | 10-25 | 11-01 | 11-08 | 11-15 | 11-22 (3 d) |
+|---|---|---|---|---|---|---|
+| c2d ≤10 | 432 | 987 | 1,191 | 1,108 | 1,031 [553/196/159/123] | **391** (~910/wk pace) |
+| pw2d ≤10 | 71 | 247 | 305 | 348 | 540 [193/166/181/0] | **170** (~400/wk pace) |
+
+- **c2d:** clean page-one impressions flattened at ~1,000–1,200 a week from 10-25 (11-07's "~3×" stopped there). Product
+  pages hold ~550–600 a week.
+- **pw2d:** clean page-one impressions doubled since early November, and product pages ~4× (46 → 193).
+- **Clicks per week, page level** (all queries): c2d 40, 27, 25, 37, 21, then **23 in 3 days**; pw2d 3, 1, 3, 7, 7, then
+  **10 in 3 days**, all on product pages. The last three days are the start of Black Friday week on both tenants.
+
+### Spec 042 Phase B read — pw2d score titles (`{name} Review: {score}/10 — {category}` since 10-28)
+Product pages only, stored table; Googlebot fetches from nginx (UA Googlebot, 66.249.x, 200, `/product/`). c2d keeps the old
+title as the comparison. The KitchenAid KCM4212 page is left out of c2d (bot).
+
+| tenant | group | pages | base 09-06 → 10-12 impr / clicks / CTR | post 11-11 → 11-24 impr / clicks / CTR |
+|---|---|---|---|---|
+| pw2d | all | 516 | 2,526 / 17 / **0.67%** | 1,869 / 18 / **0.96%** |
+| pw2d | re-fetched 10-29 → 11-10 | 223 | 1,169 / 10 / 0.86% | 1,117 / 12 / 1.07% |
+| pw2d | not re-fetched since 10-29 | 183 | 791 / 4 / 0.51% | 435 / 4 / 0.92% |
+| c2d | all | 439 | 6,873 / 61 / **0.89%** | 4,776 / 41 / **0.86%** |
+
+- **Per week:** pw2d product impressions 477 → 935 and clicks 3.2 → 9; c2d impressions 1,297 → 2,388 and clicks 11.5 → 20.5.
+  Both tenants gained impressions (Google-side or seasonal); **only pw2d gained CTR.**
+- **By query (GSC API):** pw2d product-page queries containing "review" (bot template excluded) went **1.23% → 3.62%**
+  (81 → 138 impressions, 1 → 5 clicks); other queries 0.62% → 0.78%. On c2d, review queries went 4.63% → 1.91% and other
+  queries 1.09% → 0.85%. The new title leads with "Review", and that is where the clicks came from ("monster mission
+  300 review" at 3.7, "redragon k668 review", "corsair hs35 v3 review").
+- **Not clean:** pages nginx shows no re-fetch for also rose (4 → 4 clicks, on fewer impressions), so part of the gain
+  isn't the title. Coverage: 411 of 817 live pw2d product pages re-fetched since 10-29 (c2d 233 of 478).
+- **Low scores in the title** ("4.9/10"): unreadable at this volume.
+- **Read:** positive, no sign of harm, on 18 clicks. Keep pw2d on `review_score`; keep c2d as the comparison for one
+  more check, then decide whether c2d switches.
+
+### Comparison (`/vs/`) pages — Spec 043 6-week gate (due ~11-16)
+- **GO vs Silvia: passes.** 28 days 927 impressions, **17 clicks**, position 7.3. Its pair queries are on page one in both
+  orders ("profitec go vs rancilio silvia" 6.8, 2 clicks; "rancilio silvia vs profitec go" 7.8, 2 clicks). That's ~15% of
+  c2d's Google clicks for the period.
+- **Express vs Pro: fails on its pair query.** Page average 10.0 (14 days, 144 impressions, 0 clicks) comes from long-tail
+  queries; "breville barista express vs pro" sits at 30.8, "… vs barista pro" at 11.7, "pro vs express" at 22.9. The
+  page also carries a wrong price gap (STALE since the 11-08 sweep).
+- **Gate as written (≥ 2 of 5 on page one): not met, because only 2 of 5 were written** (the three Jura pairs were never
+  drafted). One of two works well; that's not enough to expand to pw2d.
+
+### Google clicks → store clicks (28d)
+- **c2d: 115 → 15** (11-07: 108 → 21). One each: Greater Goods kettle, Philips 4300 LatteGo, Gaggia Naviglio Milk, Chidori,
+  Lelit Anna, OXO Brew grinder, ECM Estetika, Cocinare Artisan, RHD kettle, Timemore C3 ESP, `/best/gooseneck`,
+  `/compare/manual-grinders`, `/compare/semi-automatic`, `/vs/profitec-go-vs-rancilio-silvia`, `/compare/gooseneck`.
+- **pw2d: 27 → 8** (11-07: 7 → 3). All product pages: three Redragon keyboards, AULA F99, Logitech Wave Keys, Monster
+  Mission 300, HyperX Cloud Stinger Core, Razer Kraken V3 X.
+
+### Estimated affiliate revenue (PostHog, 28d, ×30/28; read locally, `eu.posthog.com` resolves again)
+- **c2d ≈ $17/month** (11-07: $23). Whole Latte Love **$9** (Dalla Corte Mina $8,500 alone ≈ $8, Gaggia Naviglio $549);
+  Clive Coffee **$6** (ECM Estetika $4,849, Profitec GO $1,199); Amazon **$2** from 11 clicks, $33–499.
+- **pw2d ≈ $0.4/month** (5 Amazon clicks, $45–76: AULA F99 Pro, Logitech Wave Keys, two Razer Kraken, HyperX Stinger).
+- **Trigger ($50/month for ~a month): not met, 0 of 6 checks.**
+- **c2d store clickers per week** (PostHog, not internal-filtered): 3, 5, 2, 2, 3, **7** (11-22 week, 6 days); visitors 53,
+  56, 64, 78, 110, 95.
+
+### Target preset queries (14d, positions ≤ 50, bot templates removed; all 0 clicks)
+- pw2d: "best keyboard for streamers" `?preset=streamer` **10.1** (41); "best mechanical keyboard for streamers" 9.6 on
+  streamer, 8.8 on pro-gamer; "best mechanical keyboard for gaming" `?preset=pro-gamer` 23.1 (64). The ergonomic
+  programmer / RSI and headset remote-worker queries fell out of the top 14 (too few impressions to read).
+- c2d: "best lightweight pour over coffee maker" `?preset=traveler` **5.7** (39), "semi-automatic espresso for beginners"
+  6.5 (11-07: 6.0), "best foldable pour over coffee maker" 8.1, "best pour over coffee maker for beginners" 4.6 (11-07: 8.3).
+
+### `/best/` pages (14d, page level)
+- c2d (cold brew's 30,666 left out, bot): grinders 136 / 17.5 (1 click), gooseneck 67 / 12.1 (**4 clicks**), super-automatic
+  65 / 14.0, pour-over 61 / 9.5 (2 clicks), semi-automatic 23 / 7.3.
+- pw2d: mechanical keyboards 386 / 12.1, ergonomic 76 / 9.6, lavalier 13 / 8.0, headsets 9 / 7.9 (1 click), podcast mics 8 / 11.2.
+
+### Decisions (2026-11-27)
+- **Score titles (pw2d): keep.** CTR up where c2d's isn't, and the gain sits on review queries. **Decide c2d's switch at
+  the next check** with three weeks of post data; switch it if pw2d stays ≥ ~0.9% while c2d stays flat.
+- **Comparison pages: don't expand to pw2d yet.** Finish the pilot first: fix the Express vs Pro price text, write the
+  three Jura pairs, and re-gate 6 weeks after they go live. GO vs Silvia shows the format can win clicks.
+- **c2d visibility: plateaued, not falling.** No on-page spec. Bots cost nothing; no action.
+- **Affiliate trigger not met** (c2d ≈ $17, pw2d ≈ $0.4).
+
+### Next check (~2026-12-04, with the weekly picks run)
+1. Phase B: pw2d vs c2d product-page CTR 11-11 → 12-01 → decide c2d's title.
+2. Black Friday week: did c2d store clickers (7) and clicks hold, or was it seasonal?
+3. c2d bot: are the two cold brew queries still ~2,000 a day?
+4. Express vs Pro after its price patch: does the pair query move?
