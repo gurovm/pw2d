@@ -346,3 +346,17 @@ decision before arguing from revenue.
    frequency bands (H9, H10, J11) sold for different regions. **Rule:** before calling same-name listings duplicates,
    read the listing titles for band, region, voltage or kit; merge only identical kits (lesson 2026-10-05 covers which
    copy to keep).
+
+## 2026-11-27 — A uniqueness claim, sale-week drift, and Amazon's block on Claude's browser
+
+1. **"Product slugs are unique" was half true.** The T4 spec said slugs are unique across all sites; on prod the index
+   is `products_tenant_id_slug_unique` (unique per site), and two sites can share a slug. The audit caught it before
+   deploy. **Rule:** a uniqueness or shape claim in a spec is one `SHOW INDEX` / `SELECT` on prod before it is written
+   (extends "verify before you specify", 2026-09-21).
+2. **10 of 13 pages STALE on Black Friday was the sale, not a change.** 22 of the 26 drifted picks had moved *down*
+   more than 15%. **Rule:** before treating `price_drift` as a reason to sweep or rebuild, read each pick's direction;
+   in a sale week (Black Friday → Cyber Monday, Prime Day) re-run the picks after the sale ends and act on what is
+   still stale.
+3. **Amazon shows Claude's built-in browser an "Access restricted … unauthorized AI agent" page.** **Rule:** Amazon
+   listing checks go to the owner's browser or the extension run; never click through that page (extends 2026-10-24:
+   the Claude-in-Chrome tab is not the extension's view either).
