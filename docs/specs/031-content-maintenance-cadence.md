@@ -194,3 +194,133 @@ Run after both halves are deployed. The builder cannot do any of this: it needs 
 - [x] T3 — **real duration recorded (2026-08-16).** First live picks run: coffee2decide, 47 offers, **~7 min** (≈9s/offer, faster than the 10s modelled). Extrapolated: pw2d 35 offers ≈ 5 min, so **~12 min for both tenants** vs the 17 min estimated above.
   - **The extension is tenant-scoped**, so a weekly pass is TWO runs (switch tenant in the popup between them), not one. The spec's "one walk across both tenants" wording was wrong; the work-list endpoint is correctly tenant-scoped and there is no cross-tenant mode.
   - Verified live on prod: pw2d returns 35 pick offers across 5 guides, c2d 47 across 6 (super-auto 9 and semi-auto 10, because those picks carry multiple store listings). Every row has `category_id` and `landing_page_slug`.
+
+## 2026-11-27 — Wider weekly run: clicked product pages + comparison pages (T4)
+
+**Owner approved 11-27.** Build, test, then `/deploy` on the owner's go.
+
+### Goal
+
+The weekly "Verify Live Picks" run checks only the products picked in the guides. Readers mostly land somewhere else.
+Measured on prod 11-27 (28 days, KitchenAid KCM4212 bot page left out):
+
+| | picks' own product pages | other product pages with a click |
+|---|---|---|
+| c2d Google clicks | 4 | **77** (43 products, 46 offers) |
+| pw2d Google clicks | 2 | **22** (17 products, 17 offers) |
+| store clicks, both tenants | 4 | **14** |
+
+Those pages get checked only by the monthly sweeps, which lapse (9 of 11 overdue on 11-27). The four `/vs/` machines
+(Profitec GO 3510, Rancilio Silvia 3397, Barista Express 3282, Barista Pro 3289) are not picks either. They're checked
+only by a semi-automatic sweep, and GO vs Silvia is c2d's best non-product page (17 Google clicks in 28 days).
+
+Add both groups to the same run. Today that's ~80 → ~150 offers, ~12 → ~22 min for both tenants (≈9 s per offer). The
+clicked set follows traffic by itself because it's a rolling 28-day window.
+
+### Contract — unchanged for the extension
+
+`GET /api/extension/rescan-list?scope=picks`: same URL, parameters, auth, row shape, tenant scoping, `COALESCE(health_checked_at,
+updated_at)` ordering and 500-row cap. **No extension change**, so the `popup.js`/`content.js` rule isn't triggered. Only
+the set of products behind the rows grows. `scope=category` is untouched.
+
+### Product set, in priority order, each product once
+
+1. **Picks:** today's rule, unchanged (any landing-page status, ignored/pending included on purpose).
+   `landing_page_slug` = the guide's slug (first by slug ASC), as now.
+2. **Comparison-page products:** `product_a_id` and `product_b_id` of this tenant's `vs_pages`, any status (a draft is about
+   to be published, same reason as picks). `landing_page_slug` = `"vs/{slug}"`. The extension only uses this field to count
+   flagged rows by name (`noteFlaggedGuide`, `background.js:294`), so the popup's flagged line will name the comparison
+   page with no extension change.
+3. **Clicked product pages:** products whose own page got **≥ 1 Google click or ≥ 1 store click in the last 28 days**:
+   - `seo_metrics`, `tenant_id = $tenantId` (the model has **no** `BelongsToTenant`, so scope explicitly),
+     `metric_date >= today − 28`, `url LIKE '%/product/%'`, and `(source='gsc' AND gsc_clicks > 0)` or
+     `(source='ga4' AND ga4_outbound_clicks > 0)`. Uses `idx_tenant_date`.
+   - **URL shapes differ by source (verified on prod 11-27):** GSC stores the full URL
+     (`https://coffee2decide.com/product/arkel-tide-espresso-machine-546tm`), GA4 the bare path
+     (`/product/aula-f99-wireless-mechanical-keyboard-nhn16`). Neither carried a query string. Take the slug as
+     `basename(parse_url($url, PHP_URL_PATH))`, which handles both, and sum clicks per slug in PHP.
+   - Keep only products of this tenant with that slug that have a live page: `is_ignored = false` and `category_id` not
+     null (other pages return 404).
+   - Rank by Google clicks + store clicks, highest first, and **cap at 150 products** so picks and comparison products are
+     never pushed past the 500-row cap. Today it's 60.
+   - `landing_page_slug` = `null`. These have no guide, so the popup line stays silent for them, and their flags show in
+     the Problem Products list as any flagged offer does.
+   - Clicks, not impressions, on purpose: bot query bursts bring impressions with 0 clicks (SEO checkpoint 2026-11-07 and
+     11-27), so a click threshold keeps them out with no extra rule.
+
+Then: all offers of the union (every store, as now), `where('tenant_id', $tenantId)`, eager `product:id,category_id`.
+
+### File structure
+
+- **New `app/Actions/BuildWeeklyRescanList.php`.** The picks-scope logic moves out of the controller (standards: no
+  business logic in controllers).
+  - `handle(string $tenantId): Collection` returns the rows exactly as `picksScopeOffers()` builds them today.
+  - Private helpers: `pickProductSlugs()` (moved as is), `vsPageProductSlugs()`, `clickedProductIds()`.
+  - `private const CLICK_WINDOW_DAYS = 28; private const CLICKED_PRODUCT_CAP = 150;`
+- **`OfferIngestionController::rescanList()`.** The `scope=picks` branch calls the action with `tenant('id')`. Delete
+  `picksScopeOffers()` and `pickProductSlugs()` from the controller.
+- Queries: one per source set (landing pages, vs_pages, seo_metrics, products, offers). No N+1, no `LIKE` against a JSON
+  column (`picks` is still filtered in PHP).
+
+### Multi-tenant impact
+
+- Every query takes `$tenantId` explicitly: `seo_metrics` has no tenant trait, and the endpoint runs outside domain tenancy.
+- Product slugs are unique **per tenant** (`products_tenant_id_slug_unique` on prod), not globally, so two tenants can
+  share a slug: always match on `tenant_id` + slug. *(Corrected 11-27: the first draft said "unique today".)*
+
+### Tests (extend `tests/Feature/RescanListControllerTest.php`, same `#[Test]` style; factories `SeoMetric::factory()->gsc()` / `->ga4()`, `VsPageFactory`)
+
+1. Product with a GSC click inside the window (full URL) → its offers are in the list, with `landing_page_slug` null.
+2. Product with only a GA4 store click (bare path) → included.
+3. Click older than 28 days → excluded. Impressions with 0 clicks → excluded.
+4. Another tenant's clicked product → not in this tenant's list.
+5. Clicked product that is ignored, or has no category → excluded.
+6. Products of draft and published comparison pages → included, with `landing_page_slug` `"vs/{slug}"`.
+7. Product that is both a pick and clicked → one set of rows, carrying the guide's slug.
+8. 151 clicked products → the 150 with the most clicks are in, the lowest is out.
+9. The existing picks tests stay green unchanged. `scope_picks_excludes_non_pick_products_in_the_same_category` still
+   holds, because its non-pick product has no clicks.
+
+Run `php artisan test`. After deploy, check on prod that both tenants' `scope=picks` row counts match a hand query
+(about 45 + 46 + 4 for c2d, 35 + 17 for pw2d, give or take a week's traffic).
+
+### Not in this change
+
+- Popup wording "Weekly check of every pick on every guide" becomes too narrow. Fix it with the popup charset item (both
+  are in `popup.html`, one version bump), not here.
+- The landing-page audit still judges guides only. A flagged clicked product shows in Problem Products, not in the audit.
+
+### Open questions
+
+None blocking. If the run gets too long, lower the cap or raise the threshold to 2 clicks. Owner's call after a few weeks.
+
+### Task
+
+- [ ] T4 (builder): `BuildWeeklyRescanList` action + controller delegation + tests 1–9; `php artisan test`; no extension
+  change. Then `/deploy` on the owner's go (no job code, so no `queue:restart` needed).
+
+### Audit fixes (2026-11-27, before deploy)
+
+Three audits ran on the build (`docs/reviews|security|performance/audit-2026-11-27-*.md`): no tenant leak, no auth gap, no
+query problem. To fix before `/deploy`:
+
+1. **Mixed-case product URL → HTTP 500 for the whole run (all three audits; confirmed).** `products.slug` is
+   `utf8mb4_unicode_ci` on prod, so `whereIn('slug', ['Foo-Bar'])` returns `foo-bar`, and the sort then reads
+   `$clicksBySlug['foo-bar']`, which doesn't exist → warning → exception. `/product/{slug}` renders mixed case and GA4
+   stores the path as visited. There are no such rows today (prod checked 11-27), so the bug is latent. Fix: take the slug
+   only from a `/product/{slug}` path, `strtolower()` it, and read clicks with `?? 0`. Regression test: a GA4 click on
+   `/product/Clicked-Product` counts for `clicked-product`. It fails on sqlite before the fix, so it locks the fix in.
+2. **The 500-row cap must cut clicked rows first, not picks.** The order is stalest first, and picks are checked weekly,
+   so over 500 rows the picks would drop silently. Order by group (picks, comparison, clicked), then stalest first
+   within each group, then take 500. Test: a stale clicked offer sorts after a freshly checked pick.
+3. **The cross-tenant click test must share a slug.** Give both tenants a product with the same slug and clicks only
+   on the other tenant's. It must fail if the `seo_metrics` tenant filter is removed.
+4. `(string)` cast before `basename(parse_url(...))` for the `asin` field, in the action and in the controller's category
+   scope (strict types throws on a URL with no path; 0 such offers on prod today).
+5. The comparison-page test asserts without depending on row order. The cap test is built so it fails if ranking falls
+   back to insertion order.
+
+**Kept as built:** `handle(?string $tenantId)`. The old tests run with tenancy middleware off, so `tenant('id')` is null
+there; on the route, `InitializeTenancyFromPayload` always sets a tenant (422 without the header), and null only matches
+`tenant_id IS NULL` rows. Performance lows (full 28-day `seo_metrics` slice, PHP-side cap, model hydration): no change at
+this scale.
