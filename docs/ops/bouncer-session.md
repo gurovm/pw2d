@@ -114,7 +114,15 @@ own inconsistency (it scored three passive wired lavs' Battery Endurance at 20 a
 ## Trust gate (Spec 039 T5)
 
 Until the session path has passed the replay gate, it is the **overflow** path only — Gemini first.
-**Session-first (Spec 046) needs a second passing run on a different category before prod's switch is flipped** (Spec 039 §6). Lavalier passed on 08-29. Duplicate decisions have no gate of their own yet: read every merge on the first session-mode imports.
+**Session-first (Spec 046): Spec 039 §6 met on 2026-11-08.** Lavalier passed on 08-29; c2d semi-automatic passed on 11-08 in round 2: ignore 98%, brand 100%, bias −0.5, MAD 6.43. The harness prints `Gate: FAIL — MAD > 5.0`: that is the stricter Spec 037 bar; the overflow and session gate is the owner's ≥95 / ≥98 / ±3 / ≤8.
+
+**What made round 2 pass (semi-automatic).** Round 1's block said the stored scale "sits high", and the scorers ran +5.4. Round 2 replaced it with plain reference points, and the bias dropped to −0.5:
+- the category's stored mean per feature;
+- the mean of all features by price tier;
+- "a previous pass came out ~5 points too high — don't inflate; a solid mid-range machine sits in the 60s–70s";
+- the one low-kept feature (Maintenance);
+- the budget-brand cap.
+Build the block from the category's own stored means (a `product_feature_values` AVG per feature and per price tier), never from another category's numbers. Tell each subagent to re-read its output and confirm the entry count: round 1 silently dropped one product. Duplicate decisions have no gate of their own yet: read every merge on the first session-mode imports.
 To run the gate:
 
 ```
